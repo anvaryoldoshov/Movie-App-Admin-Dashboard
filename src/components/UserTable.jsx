@@ -22,7 +22,7 @@ const UsersTable = () => {
   const [userAccessMap, setUserAccessMap] = useState({});
   const [selectedSeries, setSelectedSeries] = useState(new Set());
   const [seriesAccessDays, setSeriesAccessDays] = useState({});
-  const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, user: null });
+  const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, user: null, action: null });
   const [initialAccess, setInitialAccess] = useState(new Set());
   const [paymentInfo, setPaymentInfo] = useState({});
   const [activePlan, setActivePlan] = useState(null);
@@ -40,6 +40,25 @@ const UsersTable = () => {
   };
 
   const isTelegramEmail = (email) => (email || '').endsWith('@telegram.tarixiykinolar.uz');
+
+  const formatDate = (iso) => (iso ? String(iso).split('-').reverse().join('.') : '');
+
+  const subscriptionStatus = (user) => {
+    if (!user || !user.subscription) return 'none';
+    if (!user.subscriptionEndDate) return 'active';
+    const [y, m, d] = String(user.subscriptionEndDate).split('-').map(Number);
+    const end = new Date(y, m - 1, d);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return end < today ? 'expired' : 'active';
+  };
+
+  const replaceUser = (updated) => {
+    const apply = (list) => list.map(u => (u.id === updated.id ? { ...u, ...updated } : u));
+    setUsers(prev => apply(prev));
+    setFilteredUsers(prev => apply(prev));
+    setEditingUser(prev => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+  };
 
 
   useEffect(() => {
@@ -255,7 +274,7 @@ const UsersTable = () => {
         username: editForm.username.trim() || null,
         email: editForm.email.trim(),
       });
-      const updatedUsers = users.map(u => u.id === updatedUser.id ? updatedUser : u);
+      const updatedUsers = users.map(u => u.id === updatedUser.id ? { ...u, ...updatedUser } : u);
       setUsers(updatedUsers);
       setFilteredUsers(updatedUsers.filter(u => matchesUser(u, searchTerm)));
 
@@ -306,8 +325,14 @@ const UsersTable = () => {
     setError("");
   };
   
-  const handleSubscribeAllSeries = async (user, e) => {
+  const openConfirm = (action, user, e) => {
     if (e && e.stopPropagation) e.stopPropagation();
+    setConfirmDialog({ isOpen: true, user, action });
+  };
+
+  const closeConfirm = () => setConfirmDialog({ isOpen: false, user: null, action: null });
+
+  const grantAllSeries30Days = async (user) => {
     try {
       const seriesAccessMap = {};
       const existing = userAccessMap[user.id] || new Set();
@@ -316,39 +341,103 @@ const UsersTable = () => {
       setUserAccessMap(prev => ({ ...prev, [user.id]: new Set(seriesList.map(s => s.id)) }));
       setError("");
     } catch (err) {
-      setError("Barchasiga kirish berishda xatolik: " + (err?.message || err));
+      setError("Barcha seriallarga kirish ochishda xatolik: " + (err?.message || err));
     }
   };
 
-  const handleMakeAdmin = (user, e) => {
-    if (e && e.stopPropagation) e.stopPropagation();
-    setConfirmDialog({ isOpen: true, user });
+  const closeAllIndividualSeries = async (user) => {
+    try {
+      await updateUserAccess(user.id, { seriesAccessMap: {} });
+      setUserAccessMap(prev => ({ ...prev, [user.id]: new Set() }));
+      if (editingUser && editingUser.id === user.id) {
+        setSelectedSeries(new Set());
+        setInitialAccess(new Set());
+      }
+      setError("");
+    } catch (err) {
+      setError("Alohida seriallarni yopishda xatolik: " + (err?.message || err));
+    }
   };
 
-  const confirmMakeAdmin = async () => {
-    const user = confirmDialog.user;
-    setConfirmDialog({ isOpen: false, user: null });
+  const revokeGeneralSubscription = async (user) => {
+    try {
+      const seriesAccessMap = {};
+      (userAccessMap[user.id] || new Set()).forEach(id => { seriesAccessMap[id] = 0; });
+      await updateUserAccess(user.id, { subscription: false, seriesAccessMap });
+      replaceUser({ id: user.id, subscription: false, subscriptionStartDate: null, subscriptionEndDate: null });
+      setError("");
+    } catch (err) {
+      setError("Umumiy obunani bekor qilishda xatolik: " + (err?.message || err));
+    }
+  };
+
+  const makeUserAdmin = async (user) => {
     try {
       await makeAdmin(user.id);
-      setUsers(prev => prev.map(u => u.id === user.id ? { ...u, role: 'ADMIN' } : u));
-      setFilteredUsers(prev => prev.map(u => u.id === user.id ? { ...u, role: 'ADMIN' } : u));
+      replaceUser({ id: user.id, role: 'ADMIN' });
       setError("");
     } catch (err) {
       setError("Admin qilishda xatolik: " + (err?.message || err));
     }
   };
 
-  const handleUnsubscribeAllSeries = async (user, e) => {
-    if (e && e.stopPropagation) e.stopPropagation();
-    try {
-      await updateUserAccess(user.id, { seriesAccessMap: {} });
-      setUserAccessMap(prev => ({ ...prev, [user.id]: new Set() }));
-      setError("");
-    } catch (err) {
-      setError("Barchasidan chiqarishda xatolik: " + (err?.message || err));
-    }
+  const CONFIRM_ACTIONS = {
+    grantAll: {
+      type: 'default',
+      title: "Barcha seriallarga 30 kun ochish",
+      message: (u) => `${u?.username || 'Foydalanuvchi'} uchun kirishi yo'q barcha seriallarga bugundan 30 kunlik alohida kirish ochiladi. Bu umumiy obuna emas va to'lov sifatida yozilmaydi.`,
+      confirmText: "Ha, ochish",
+      run: grantAllSeries30Days,
+    },
+    closeIndividual: {
+      type: 'danger',
+      title: "Alohida seriallarni yopish",
+      message: (u) => `${u?.username || 'Foydalanuvchi'}ning alohida ochilgan barcha serial kirishlari o'chiriladi (${(userAccessMap[u?.id] || new Set()).size} ta). Umumiy obunaga tegilmaydi.`,
+      confirmText: "Ha, yopish",
+      run: closeAllIndividualSeries,
+    },
+    revokeSubscription: {
+      type: 'danger',
+      title: "Umumiy obunani bekor qilish",
+      message: (u) => `${u?.username || 'Foydalanuvchi'}ning umumiy obunasi${u?.subscriptionEndDate ? ` (${formatDate(u.subscriptionEndDate)} gacha)` : ''} darhol bekor qilinadi. Alohida ochilgan seriallar saqlanib qoladi.`,
+      confirmText: "Ha, bekor qilish",
+      run: revokeGeneralSubscription,
+    },
+    makeAdmin: {
+      type: 'warning',
+      title: "Admin huquqi berish",
+      message: (u) => `${u?.username || 'Foydalanuvchi'} foydalanuvchisini admin qilmoqchimisiz? Bu amalni keyinchalik o'zgartirish mumkin.`,
+      confirmText: "Ha, admin qilish",
+      run: makeUserAdmin,
+    },
   };
 
+  const activeConfirm = confirmDialog.action ? CONFIRM_ACTIONS[confirmDialog.action] : null;
+
+  const runConfirm = async () => {
+    const { user, action } = confirmDialog;
+    closeConfirm();
+    if (user && CONFIRM_ACTIONS[action]) await CONFIRM_ACTIONS[action].run(user);
+  };
+
+  const SubscriptionBadge = ({ user }) => {
+    const status = subscriptionStatus(user);
+    if (status === 'active') {
+      return (
+        <span className="px-2 py-1 text-xs rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/40 font-medium">
+          ⭐ Umumiy obuna{user.subscriptionEndDate ? ` · ${formatDate(user.subscriptionEndDate)} gacha` : ''}
+        </span>
+      );
+    }
+    if (status === 'expired') {
+      return (
+        <span className="px-2 py-1 text-xs rounded-full bg-gray-500/20 text-gray-400 border border-gray-600 font-medium">
+          Umumiy obuna tugagan · {formatDate(user.subscriptionEndDate)}
+        </span>
+      );
+    }
+    return null;
+  };
 
   const filteredSeries = seriesList.filter(s =>
     s.title.toLowerCase().includes(modalSearchTerm.toLowerCase())
@@ -378,13 +467,13 @@ const UsersTable = () => {
   return (
     <div className="min-h-screen bg-[#0f111a] p-4 sm:p-6 lg:p-8 lg:ml-64 flex justify-center">
       <ConfirmDialog
-        isOpen={confirmDialog.isOpen}
-        type="warning"
-        title="Admin huquqi berish"
-        message={`${confirmDialog.user?.username} foydalanuvchisini admin qilmoqchimisiz? Bu amalni keyinchalik o'zgartirish mumkin.`}
-        confirmText="Ha, admin qilish"
-        onConfirm={confirmMakeAdmin}
-        onCancel={() => setConfirmDialog({ isOpen: false, user: null })}
+        isOpen={confirmDialog.isOpen && !!activeConfirm}
+        type={activeConfirm?.type}
+        title={activeConfirm?.title}
+        message={activeConfirm?.message(confirmDialog.user)}
+        confirmText={activeConfirm?.confirmText}
+        onConfirm={runConfirm}
+        onCancel={closeConfirm}
       />
       <div className="max-w-7xl w-full">
         <h1 className="text-3xl font-bold text-white mb-6 sm:mb-8 text-center tracking-tight">
@@ -411,14 +500,14 @@ const UsersTable = () => {
                 <th className="p-3 text-xs sm:text-sm font-medium text-gray-300 hidden md:table-cell">Email</th>
                 <th className="p-3 text-xs sm:text-sm font-medium text-gray-300">Telegram</th>
                 <th className="p-3 text-xs sm:text-sm font-medium text-gray-300 hidden md:table-cell">Role</th>
-                <th className="p-3 text-xs sm:text-sm font-medium text-gray-300">Boshqaruv & Access</th>
+                <th className="p-3 text-xs sm:text-sm font-medium text-gray-300">Kirish huquqlari va amallar</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-700">
               {filteredUsers.map(user => (
                 <tr
                   key={user.id}
-                  className="hover:bg-[#2a2c3e] transition duration-200"
+                  className="hover:bg-[#2a2c3e] transition duration-200 cursor-pointer"
                   onClick={() => handleEditClick(user)}
                 >
                   <td className="p-3 text-xs sm:text-sm text-gray-400">{user.id}</td>
@@ -445,23 +534,25 @@ const UsersTable = () => {
                     }
                   </td>
                   <td className="p-3 text-sm flex flex-col gap-2">
-                    {/* Access ko'rinishi */}
-                    <div className="flex flex-wrap gap-1">
+                    <SubscriptionBadge user={user} />
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] text-gray-400 mr-1">Alohida seriallar:</span>
                       {userAccessMap[user.id] && userAccessMap[user.id].size > 0 ? (
-                        Array.from(userAccessMap[user.id]).slice(0, 3).map((sid) => { 
+                        Array.from(userAccessMap[user.id]).slice(0, 3).map((sid) => {
                           const s = seriesList.find((sr) => sr.id === sid);
                           return (
                             <span
                               key={sid}
                               className="px-2 py-1 text-xs rounded-full bg-blue-600/50 text-white font-medium"
-                              title="Individual kirish"
+                              title="Alohida serial kirishi"
                             >
                               {s ? s.title : `ID:${sid}`}
                             </span>
                           );
                         })
                       ) : (
-                        <span className="text-gray-400 italic text-xs">Kirish huquqi yo‘q</span>
+                        <span className="text-gray-500 italic text-xs">yo'q</span>
                       )}
                       {userAccessMap[user.id] && userAccessMap[user.id].size > 3 && (
                           <span className="px-2 py-1 text-xs rounded-full bg-blue-600/30 text-white">
@@ -470,28 +561,45 @@ const UsersTable = () => {
                       )}
                     </div>
 
-                    {/* Boshqaruv tugmalari */}
-                    <div className="flex flex-wrap gap-1.5 mt-2">
+                    <div className="flex flex-wrap gap-1.5 mt-1">
                       <button
-                        onClick={(e) => handleSubscribeAllSeries(user, e)}
-                        className="px-2 py-1 text-xs rounded bg-green-600 hover:bg-green-700 text-white transition duration-200 shadow-sm"
+                        onClick={(e) => { e.stopPropagation(); handleEditClick(user); }}
+                        className="px-2 py-1 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white transition duration-200 shadow-sm"
                       >
-                        Barchasiga kirish
+                        ✏️ Tahrirlash va seriallar
                       </button>
 
                       <button
-                        onClick={(e) => handleUnsubscribeAllSeries(user, e)}
-                        className="px-2 py-1 text-xs rounded bg-gray-600 hover:bg-gray-700 text-white transition duration-200 shadow-sm"
+                        onClick={(e) => openConfirm('grantAll', user, e)}
+                        className="px-2 py-1 text-xs rounded bg-green-600 hover:bg-green-700 text-white transition duration-200 shadow-sm"
                       >
-                        Barchasidan chiqarish
+                        ➕ Barcha seriallarga 30 kun
                       </button>
+
+                      {userAccessMap[user.id] && userAccessMap[user.id].size > 0 && (
+                        <button
+                          onClick={(e) => openConfirm('closeIndividual', user, e)}
+                          className="px-2 py-1 text-xs rounded bg-orange-600 hover:bg-orange-700 text-white transition duration-200 shadow-sm"
+                        >
+                          ✖ Alohida seriallarni yopish
+                        </button>
+                      )}
+
+                      {subscriptionStatus(user) !== 'none' && (
+                        <button
+                          onClick={(e) => openConfirm('revokeSubscription', user, e)}
+                          className="px-2 py-1 text-xs rounded bg-red-600 hover:bg-red-700 text-white transition duration-200 shadow-sm"
+                        >
+                          ⛔ Umumiy obunani bekor qilish
+                        </button>
+                      )}
 
                       {user.role !== "ADMIN" && (
                         <button
-                          onClick={(e) => handleMakeAdmin(user, e)}
+                          onClick={(e) => openConfirm('makeAdmin', user, e)}
                           className="px-2 py-1 text-xs rounded bg-yellow-600 hover:bg-yellow-700 text-white transition duration-200 shadow-sm"
                         >
-                          Admin qilish
+                          👑 Admin qilish
                         </button>
                       )}
                     </div>
@@ -519,6 +627,7 @@ const UsersTable = () => {
                 </div>
               )}
               <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">1. Profil ma'lumotlari</h3>
                 <input
                   type="text"
                   name="username"
@@ -536,6 +645,36 @@ const UsersTable = () => {
                   placeholder="Email"
                 />
                 
+                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wide pt-2">2. Umumiy obuna</h3>
+                <div className="p-3 rounded-lg border border-gray-700 bg-[#0f111a] flex flex-wrap items-center justify-between gap-2 text-sm">
+                  {subscriptionStatus(editingUser) === 'none' ? (
+                    <span className="text-gray-400">Umumiy obuna yo'q. U faqat ilovada obuna tarifini to'lash orqali olinadi.</span>
+                  ) : (
+                    <>
+                      <SubscriptionBadge user={editingUser} />
+                      <button
+                        type="button"
+                        onClick={(e) => openConfirm('revokeSubscription', editingUser, e)}
+                        className="px-3 py-1.5 text-xs rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium transition duration-200"
+                      >
+                        ⛔ Umumiy obunani bekor qilish
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">3. Alohida serial kirishlari</h3>
+                  {initialAccess.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => openConfirm('closeIndividual', editingUser, e)}
+                      className="px-2 py-1 text-xs rounded bg-orange-600 hover:bg-orange-700 text-white transition duration-200"
+                    >
+                      ✖ Hammasini yopish
+                    </button>
+                  )}
+                </div>
                 <p className="text-sm text-gray-400 italic bg-[#1c1e2c] p-3 rounded-lg border border-gray-700">
                   Seriallarni tanlang va har biri uchun kirish kunini belgilang. Odam kartaga pul tashlagan bo'lsa "To'lov qildi"ni tanlab, summani kiriting — statistikaga tushadi.
                 </p>
@@ -673,7 +812,7 @@ const UsersTable = () => {
 
                 <div className="flex justify-end space-x-3 pt-5">
                   <button type="button" onClick={handleCloseModal} className="bg-gray-600 hover:bg-gray-700 px-4 py-2 rounded-lg transition duration-200 shadow-lg font-medium">Bekor qilish</button>
-                  <button type="submit" disabled={saving} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-wait px-4 py-2 rounded-lg transition duration-200 shadow-lg font-semibold">{saving ? "Saqlanmoqda..." : "Saqlash"}</button>
+                  <button type="submit" disabled={saving} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-wait px-4 py-2 rounded-lg transition duration-200 shadow-lg font-semibold">{saving ? "Saqlanmoqda..." : "Profil va seriallarni saqlash"}</button>
                 </div>
               </form>
             </div>
