@@ -15,7 +15,6 @@ const CreateSeries = () => {
   const [telegramFreeCount, setTelegramFreeCount] = useState("");
   const [bunnyCollectionId, setBunnyCollectionId] = useState("");
   const [importAllFromBunny, setImportAllFromBunny] = useState(true);
-  const [subscriptionBased, setSubscriptionBased] = useState(false);
   const [seasonRows, setSeasonRows] = useState([{ ...emptySeasonRow(), seasonNumber: "1" }]);
   const [image, setImage] = useState(null);
   const [message, setMessage] = useState("");
@@ -72,7 +71,6 @@ const CreateSeries = () => {
         if (telegramFreeCount) formData.append("telegramFreeCount", telegramFreeCount);
       }
       if (bunnyCollectionId) formData.append("bunnyCollectionId", bunnyCollectionId);
-      formData.append("subscriptionBased", subscriptionBased);
       selectedGenreIds.forEach((id) => formData.append("genreIds", id));
       formData.append("image", image);
 
@@ -118,7 +116,6 @@ const CreateSeries = () => {
       setTelegramFreeCount("");
       setBunnyCollectionId("");
       setImportAllFromBunny(true);
-      setSubscriptionBased(false);
       setSeasonRows([{ ...emptySeasonRow(), seasonNumber: "1" }]);
       setSelectedGenreIds([]);
     } catch (error) {
@@ -172,25 +169,12 @@ const CreateSeries = () => {
 
           {/* Price Fields */}
 
-          {/* Subscription Toggle */}
-          <div className="flex items-center gap-3 p-4 bg-gray-800/60 border border-gray-700 rounded-lg">
-            <input
-              type="checkbox"
-              id="subscriptionBased"
-              checked={subscriptionBased}
-              onChange={(e) => setSubscriptionBased(e.target.checked)}
-              className="w-5 h-5 accent-blue-500 rounded focus:ring-blue-500 cursor-pointer"
-            />
-            <label htmlFor="subscriptionBased" className="text-sm font-medium text-gray-300 cursor-pointer select-none">
-              Bu serial "Obuna" orqali taqdim etiladi
-              <p className="text-xs text-gray-500 font-normal mt-0.5">
-                Agar belgilansa, quyidagi narxlar ishlatilmaydi va foydalanuvchilar obuna tarifini sotib olishlari kerak bo'ladi.
-              </p>
-            </label>
-          </div>
+          <p className="text-xs text-gray-500 -mb-2">
+            Narx — serialni alohida sotib olish narxi (ixtiyoriy). Serialni tarifga qo'shish "Tariflar" sahifasida.
+          </p>
 
           {/* Price Fields */}
-          {!subscriptionBased && (
+          {(
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium mb-2 text-gray-300">

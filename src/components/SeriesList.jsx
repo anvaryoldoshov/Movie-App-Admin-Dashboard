@@ -59,6 +59,7 @@ const SeriesList = () => {
   const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, type: 'danger', title: '', message: '', onConfirm: null });
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverId, setDragOverId] = useState(null);
+  const [accessFilter, setAccessFilter] = useState("all");
   const modalRef = useRef(null);
   // Video URL taklifi so'rovi javob berguncha admin boshqa serialga o'tib ketishi mumkin -
   // eski (stale) javob joriy ochiq serialning linkini ustidan yozib qo'ymasligi uchun kuzatiladi
@@ -352,9 +353,9 @@ const SeriesList = () => {
       if (!formData.videoUrl.trim()) errors.videoUrl = "Video URL is required";
     } else {
       if (!formData.status) errors.status = "Status is required";
-      if (editSeries && !formData.subscriptionBased && !formData.monthlyPrice && !formData.quarterlyPrice
-          && (editSeries.subscriptionBased || editSeries.monthlyPrice != null || editSeries.quarterlyPrice != null)) {
-        errors.price = "Alohida sotiladigan serialga kamida bitta narx kiriting.";
+      if (editSeries && !editSeries.subscriptionBased && !formData.monthlyPrice && !formData.quarterlyPrice
+          && (editSeries.monthlyPrice != null || editSeries.quarterlyPrice != null)) {
+        errors.price = "Serial hech bir tarifga kirmaydi — narxni o'chirsangiz, uni sotib olib bo'lmaydi. Kamida bitta narx kiriting.";
       }
     }
     setFormErrors(errors);
@@ -369,17 +370,13 @@ const SeriesList = () => {
     const form = new FormData();
     form.append("title", formData.title);
     form.append("status", formData.status);
-    if (!formData.subscriptionBased) {
-      if (formData.monthlyPrice) form.append("monthlyPrice", formData.monthlyPrice);
-      if (formData.quarterlyPrice) form.append("quarterlyPrice", formData.quarterlyPrice);
-    }
+    if (formData.monthlyPrice) form.append("monthlyPrice", formData.monthlyPrice);
+    if (formData.quarterlyPrice) form.append("quarterlyPrice", formData.quarterlyPrice);
     // Galochka olib tashlansa havola yuborilmaydi — backend Telegram ma'lumotini tozalaydi.
     if (formData.telegramFree && formData.telegramFreeUrl.trim()) {
       form.append("telegramFreeUrl", formData.telegramFreeUrl.trim());
       if (formData.telegramFreeCount) form.append("telegramFreeCount", formData.telegramFreeCount);
     }
-    // Yuborilmasa backend false deb oladi va obuna seriali oddiy serialga aylanib qolardi.
-    form.append("subscriptionBased", !!formData.subscriptionBased);
     if (formData.bunnyCollectionId) form.append("bunnyCollectionId", formData.bunnyCollectionId);
     (formData.genreIds || []).forEach((id) => form.append("genreIds", id));
     if (formData.image) {
@@ -627,6 +624,24 @@ const SeriesList = () => {
 
   // --- UI QISMI: YANADA YAXSHILANGAN DIZAYN ---
   
+  const accessKind = (s) => {
+    if (s.subscriptionBased) return "subscription";
+    if (s.monthlyPrice != null || s.quarterlyPrice != null) return "individual";
+    return "none";
+  };
+
+  const ACCESS_FILTERS = [
+    { value: "all", label: "Hammasi" },
+    { value: "subscription", label: "⭐ Tarifda" },
+    { value: "individual", label: "💰 Alohida sotiladigan" },
+    { value: "none", label: "⚠ Narxi yo'q" },
+  ];
+
+  const countByKind = (kind) => (kind === "all" ? series.length : series.filter((x) => accessKind(x) === kind).length);
+
+  const visibleSeries = accessFilter === "all" ? series : series.filter((x) => accessKind(x) === accessFilter);
+  const canReorder = accessFilter === "all";
+
   // Loader
   if (isLoading) {
     return (
@@ -673,13 +688,37 @@ const SeriesList = () => {
         </div>
       )}
       
+      <div className="flex flex-wrap items-center gap-2 mb-6">
+        {ACCESS_FILTERS.map((f) => (
+          <button
+            key={f.value}
+            type="button"
+            onClick={() => setAccessFilter(f.value)}
+            className={`px-3 py-1.5 rounded-full text-sm font-medium border transition duration-200 ${
+              accessFilter === f.value
+                ? "bg-indigo-600 text-white border-indigo-400"
+                : "bg-gray-800 text-gray-300 border-gray-700 hover:bg-gray-700"
+            }`}
+          >
+            {f.label} <span className="opacity-70">({countByKind(f.value)})</span>
+          </button>
+        ))}
+        {!canReorder && (
+          <span className="text-xs text-gray-500">Tartibni o'zgartirish faqat "Hammasi" bo'limida ishlaydi</span>
+        )}
+      </div>
+
+      {visibleSeries.length === 0 && (
+        <p className="text-center text-gray-500 py-10">Bu bo'limda serial yo'q</p>
+      )}
+
       {/* Seriallar Gridi (Premium Ko'rinish) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6 sm:gap-8 items-start">
-        {series.map((s, index) => (
+        {visibleSeries.map((s, index) => (
           <div
             key={s.id}
-            onDragOver={(e) => handleDragOver(e, s.id)}
-            onDrop={(e) => handleDrop(e, s.id)}
+            onDragOver={canReorder ? (e) => handleDragOver(e, s.id) : undefined}
+            onDrop={canReorder ? (e) => handleDrop(e, s.id) : undefined}
             className={`bg-gray-800 shadow-2xl rounded-xl overflow-hidden border transition duration-300 hover:shadow-indigo-500/30 flex flex-col group ${
               draggedId === s.id ? "opacity-40" : ""
             } ${
@@ -706,6 +745,7 @@ const SeriesList = () => {
             {/* Ma'lumot va Boshqaruv */}
             <div className="p-4 flex flex-col flex-grow">
               <div className="flex items-center gap-2 mb-2">
+                {canReorder && (
                 <span
                   draggable
                   onDragStart={(e) => handleDragStart(e, s.id)}
@@ -715,11 +755,12 @@ const SeriesList = () => {
                 >
                   <GripVertical className="w-4 h-4" />
                 </span>
+                )}
                 <h2 className="text-lg font-bold text-white truncate flex-1" title={s.title}>
                   {s.title}
                 </h2>
               </div>
-              <div className="flex items-center space-x-2 text-sm">
+              <div className="flex flex-wrap items-center gap-1.5 text-sm">
                   <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                       s.status === 'PUBLISHED' ? 'bg-green-600/20 text-green-400' :
                       s.status === 'COMING_SOON' ? 'bg-yellow-600/20 text-yellow-400' :
@@ -727,6 +768,21 @@ const SeriesList = () => {
                   }`}>
                       {s.status ? s.status.replace('_', ' ') : 'NO STATUS'}
                   </span>
+                  {accessKind(s) === "subscription" && (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/40 whitespace-nowrap" title="Sotuvdagi tarif(lar)ga kiradi">
+                          ⭐ Tarifda
+                      </span>
+                  )}
+                  {accessKind(s) === "individual" && (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-300 border border-blue-500/40 whitespace-nowrap" title="Alohida sotib olinadi">
+                          💰 Alohida
+                      </span>
+                  )}
+                  {accessKind(s) === "none" && (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-yellow-500/20 text-yellow-300 border border-yellow-500/40 whitespace-nowrap" title="Hech bir tarifda emas, alohida narxi ham yo'q — foydalanuvchi uni sotib ololmaydi">
+                          ⚠ Narxi yo'q
+                      </span>
+                  )}
               </div>
               <div className="mt-1 flex flex-wrap gap-1">
                   {s.monthlyPrice != null && (
@@ -743,7 +799,7 @@ const SeriesList = () => {
               <div className="mt-4 flex space-x-3 border-t border-gray-700 pt-3">
                 <button
                   onClick={() => handleMoveSeries(s.id, -1)}
-                  disabled={index === 0}
+                  disabled={!canReorder || index === 0}
                   className="p-2 bg-gray-700 text-white rounded-lg text-sm transition duration-200 hover:bg-gray-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center"
                   title="Bir pog'ona yuqoriga"
                   aria-label={`Move series ${s.title} up`}
@@ -752,7 +808,7 @@ const SeriesList = () => {
                 </button>
                 <button
                   onClick={() => handleMoveSeries(s.id, 1)}
-                  disabled={index === series.length - 1}
+                  disabled={!canReorder || index === series.length - 1}
                   className="p-2 bg-gray-700 text-white rounded-lg text-sm transition duration-200 hover:bg-gray-600 disabled:opacity-30 disabled:cursor-not-allowed flex items-center"
                   title="Bir pog'ona pastga"
                   aria-label={`Move series ${s.title} down`}
@@ -1154,49 +1210,13 @@ const SeriesList = () => {
                   {formErrors.status && (<p className="text-red-400 text-xs mt-1">{formErrors.status}</p>)}
                 </div>
 
-                {/* Sotuv turi */}
-                <div>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">Sotuv turi</label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {[
-                      { value: false, label: "Alohida sotiladi", hint: "Serialning o'z 1/3 oylik narxi bilan" },
-                      { value: true, label: "Umumiy obunaga kiradi", hint: "Premium obunachilarga ochiq" },
-                    ].map((opt) => (
-                      <button
-                        type="button"
-                        key={String(opt.value)}
-                        onClick={() => setFormData((prev) => ({ ...prev, subscriptionBased: opt.value }))}
-                        className={`text-left px-3 py-2.5 rounded-lg border transition ${
-                          !!formData.subscriptionBased === opt.value
-                            ? 'bg-indigo-600/30 border-indigo-500 text-white'
-                            : 'bg-gray-900 border-gray-700 text-gray-300 hover:border-indigo-500'
-                        }`}
-                      >
-                        <span className="block text-sm font-semibold">{opt.label}</span>
-                        <span className="block text-xs text-gray-400">{opt.hint}</span>
-                      </button>
-                    ))}
-                  </div>
-                  {!editSeries.subscriptionBased && formData.subscriptionBased && (
-                    <p className="text-xs text-sky-300 mt-2">
-                      Saqlangach, faol premium obunachilar bu serialni darhol ko'ra boshlaydi. Serialni alohida sotib olganlarning
-                      kirishi o'z muddati tugaguncha saqlanadi. Ilovada endi serial narxi emas, obuna tarifi taklif qilinadi.
-                    </p>
-                  )}
-                  {editSeries.subscriptionBased && !formData.subscriptionBased && (
-                    <p className="text-xs text-yellow-400 mt-2">
-                      Diqqat: saqlangach, premium obunachilar bu serialga kirishni yo'qotadi (alohida sotib olganlar bundan mustasno).
-                      Serialga narx belgilang, aks holda uni sotib olib bo'lmaydi.
-                    </p>
-                  )}
-                </div>
+                {/* Tariflar: serial qaysi tariflarga kirishi "Tariflar" sahifasida belgilanadi */}
+                <p className="text-xs text-gray-400 -mb-1">
+                  {editSeries.subscriptionBased
+                    ? "⭐ Bu serial sotuvdagi tarif(lar)ga kiradi. Quyidagi narx — serialni alohida sotib olish narxi (ixtiyoriy): foydalanuvchi tarifni yoki faqat shu serialni tanlaydi."
+                    : "Bu serial hozir hech bir sotuvdagi tarifga kirmaydi, shuning uchun uni faqat o'z narxi bilan sotib olish mumkin. Tarifga qo'shish — \"Tariflar\" sahifasida."}
+                </p>
 
-                {/* Narx maydonlari */}
-                {formData.subscriptionBased ? (
-                  <p className="text-xs text-gray-500 -mt-2">
-                    Umumiy obunadagi serialda narx obuna tarifidan olinadi, serialning o'z narxi o'chiriladi (aks holda ilova uni alohida ham sotib qo'yadi). Alohida sotuvga qaytarsangiz, narxni qayta kiritasiz.
-                  </p>
-                ) : (
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="series-monthly-price" className="block text-sm font-medium text-gray-300 mb-2">
@@ -1230,7 +1250,6 @@ const SeriesList = () => {
                   </div>
                   {formErrors.price && (<p className="col-span-2 text-red-400 text-xs -mt-2">{formErrors.price}</p>)}
                 </div>
-                )}
 
                 {/* Bepul qismlar: ilovada doim 1-qism bepul, qo'shimchalari Telegram kanalda */}
                 <div>

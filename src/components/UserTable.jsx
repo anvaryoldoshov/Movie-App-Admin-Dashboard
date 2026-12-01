@@ -25,7 +25,7 @@ const UsersTable = () => {
   const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, user: null, action: null });
   const [initialAccess, setInitialAccess] = useState(new Set());
   const [paymentInfo, setPaymentInfo] = useState({});
-  const [activePlan, setActivePlan] = useState(null);
+  const [allPlans, setAllPlans] = useState([]);
   const [saving, setSaving] = useState(false);
 
   const matchesUser = (user, rawTerm) => {
@@ -81,9 +81,9 @@ const UsersTable = () => {
 
         try {
           const plans = await getSubscriptionPlans();
-          setActivePlan((Array.isArray(plans) ? plans : []).find(p => p.active) || null);
+          setAllPlans(Array.isArray(plans) ? plans : []);
         } catch (_) {
-          setActivePlan(null);
+          setAllPlans([]);
         }
       } catch (e) {
         setError("Ma'lumotlarni olishda xatolik: " + e);
@@ -141,9 +141,15 @@ const UsersTable = () => {
       : prev));
   };
 
-  // Obunaga asoslangan serialda narx faol obuna tarifidan, aks holda serialning o'z narxidan olinadi (3 oylik tarif bo'lsa 90+ kunga u, aks holda oylik narx × oylar soni)
+  const hasOwnPrice = (series) => series.monthlyPrice != null || series.quarterlyPrice != null;
+
+  // Serialning o'z narxi bo'lmasa, u kiradigan birinchi faol tarif narxi olinadi
+  const planFor = (series) =>
+    allPlans.find(p => p.active && (p.allSeries || (p.seriesIds || []).includes(series.id))) || null;
+
+  // Narx serialning o'zidan, bo'lmasa u kiradigan tarifdan olinadi (3 oylik narx bo'lsa 90+ kunga u, aks holda oylik narx × oylar soni)
   const defaultPrice = (series, days) => {
-    const source = series.subscriptionBased ? activePlan : series;
+    const source = hasOwnPrice(series) ? series : planFor(series);
     if (!source) return 0;
     if (days >= 90 && source.quarterlyPrice) return source.quarterlyPrice;
     return (source.monthlyPrice || 0) * Math.max(1, Math.ceil(days / 30));
@@ -151,8 +157,8 @@ const UsersTable = () => {
 
   // Faqat serialda (yoki obuna tarifida) bor muddatlar ko'rsatiladi
   const tariffOptions = (series) => {
-    const source = series.subscriptionBased ? activePlan : series;
-    const prefix = series.subscriptionBased ? 'Obuna ' : '';
+    const source = hasOwnPrice(series) ? series : planFor(series);
+    const prefix = hasOwnPrice(series) ? '' : 'Tarif ';
     const options = [];
     if (source?.monthlyPrice) options.push({ days: 30, label: `${prefix}1 oy`, price: source.monthlyPrice });
     if (source?.quarterlyPrice) options.push({ days: 90, label: `${prefix}3 oy`, price: source.quarterlyPrice });
@@ -359,15 +365,32 @@ const UsersTable = () => {
     }
   };
 
+  const revokePlan = async (user) => {
+    const plan = user._plan;
+    try {
+      const remaining = (user.plans || []).filter(p => p.planId !== plan.planId);
+      const planAccessMap = {};
+      // null — backend bu tarif obunasini o'zgarishsiz qoldiradi (sanasi qayta hisoblanmaydi)
+      remaining.forEach(p => { planAccessMap[p.planId] = null; });
+      const seriesAccessMap = {};
+      (userAccessMap[user.id] || new Set()).forEach(id => { seriesAccessMap[id] = 0; });
+      await updateUserAccess(user.id, { planAccessMap, seriesAccessMap });
+      replaceUser({ id: user.id, plans: remaining, subscription: remaining.length > 0 });
+      setError("");
+    } catch (err) {
+      setError("Tarif obunasini bekor qilishda xatolik: " + (err?.message || err));
+    }
+  };
+
   const revokeGeneralSubscription = async (user) => {
     try {
       const seriesAccessMap = {};
       (userAccessMap[user.id] || new Set()).forEach(id => { seriesAccessMap[id] = 0; });
       await updateUserAccess(user.id, { subscription: false, seriesAccessMap });
-      replaceUser({ id: user.id, subscription: false, subscriptionStartDate: null, subscriptionEndDate: null });
+      replaceUser({ id: user.id, plans: [], subscription: false, subscriptionStartDate: null, subscriptionEndDate: null });
       setError("");
     } catch (err) {
-      setError("Umumiy obunani bekor qilishda xatolik: " + (err?.message || err));
+      setError("Tariflarni bekor qilishda xatolik: " + (err?.message || err));
     }
   };
 
@@ -385,23 +408,30 @@ const UsersTable = () => {
     grantAll: {
       type: 'default',
       title: "Barcha seriallarga 30 kun ochish",
-      message: (u) => `${u?.username || 'Foydalanuvchi'} uchun kirishi yo'q barcha seriallarga bugundan 30 kunlik alohida kirish ochiladi. Bu umumiy obuna emas va to'lov sifatida yozilmaydi.`,
+      message: (u) => `${u?.username || 'Foydalanuvchi'} uchun kirishi yo'q barcha seriallarga bugundan 30 kunlik alohida kirish ochiladi. Bu tarif obunasi emas va to'lov sifatida yozilmaydi.`,
       confirmText: "Ha, ochish",
       run: grantAllSeries30Days,
     },
     closeIndividual: {
       type: 'danger',
       title: "Alohida seriallarni yopish",
-      message: (u) => `${u?.username || 'Foydalanuvchi'}ning alohida ochilgan barcha serial kirishlari o'chiriladi (${(userAccessMap[u?.id] || new Set()).size} ta). Umumiy obunaga tegilmaydi.`,
+      message: (u) => `${u?.username || 'Foydalanuvchi'}ning alohida ochilgan barcha serial kirishlari o'chiriladi (${(userAccessMap[u?.id] || new Set()).size} ta). Tarif obunalariga tegilmaydi.`,
       confirmText: "Ha, yopish",
       run: closeAllIndividualSeries,
     },
     revokeSubscription: {
       type: 'danger',
-      title: "Umumiy obunani bekor qilish",
-      message: (u) => `${u?.username || 'Foydalanuvchi'}ning umumiy obunasi${u?.subscriptionEndDate ? ` (${formatDate(u.subscriptionEndDate)} gacha)` : ''} darhol bekor qilinadi. Alohida ochilgan seriallar saqlanib qoladi.`,
+      title: "Barcha tariflarni bekor qilish",
+      message: (u) => `${u?.username || 'Foydalanuvchi'}ning barcha tarif obunalari (${(u?.plans || []).map(p => p.name).join(', ') || 'umumiy obuna'}) darhol bekor qilinadi. Alohida ochilgan seriallar saqlanib qoladi.`,
       confirmText: "Ha, bekor qilish",
       run: revokeGeneralSubscription,
+    },
+    revokePlan: {
+      type: 'danger',
+      title: "Tarif obunasini bekor qilish",
+      message: (u) => `${u?.username || 'Foydalanuvchi'}ning "${u?._plan?.name}" tarifi${u?._plan?.endDate ? ` (${formatDate(u._plan.endDate)} gacha)` : ''} darhol bekor qilinadi. Boshqa tariflar va alohida seriallar saqlanib qoladi.`,
+      confirmText: "Ha, bekor qilish",
+      run: revokePlan,
     },
     makeAdmin: {
       type: 'warning',
@@ -421,6 +451,18 @@ const UsersTable = () => {
   };
 
   const SubscriptionBadge = ({ user }) => {
+    if (Array.isArray(user?.plans)) {
+      if (user.plans.length === 0) return null;
+      return (
+        <div className="flex flex-wrap gap-1">
+          {user.plans.map(p => (
+            <span key={p.planId} className="px-2 py-1 text-xs rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/40 font-medium">
+              ⭐ {p.name}{p.endDate ? ` · ${formatDate(p.endDate)} gacha` : ''}
+            </span>
+          ))}
+        </div>
+      );
+    }
     const status = subscriptionStatus(user);
     if (status === 'active') {
       return (
@@ -590,7 +632,7 @@ const UsersTable = () => {
                           onClick={(e) => openConfirm('revokeSubscription', user, e)}
                           className="px-2 py-1 text-xs rounded bg-red-600 hover:bg-red-700 text-white transition duration-200 shadow-sm"
                         >
-                          ⛔ Umumiy obunani bekor qilish
+                          ⛔ Tariflarni bekor qilish
                         </button>
                       )}
 
@@ -645,10 +687,31 @@ const UsersTable = () => {
                   placeholder="Email"
                 />
                 
-                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wide pt-2">2. Umumiy obuna</h3>
+                <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wide pt-2">2. Tarif obunalari</h3>
                 <div className="p-3 rounded-lg border border-gray-700 bg-[#0f111a] flex flex-wrap items-center justify-between gap-2 text-sm">
-                  {subscriptionStatus(editingUser) === 'none' ? (
-                    <span className="text-gray-400">Umumiy obuna yo'q. U faqat ilovada obuna tarifini to'lash orqali olinadi.</span>
+                  {Array.isArray(editingUser?.plans) ? (
+                    editingUser.plans.length === 0 ? (
+                      <span className="text-gray-400">Faol tarif yo'q. Tarif faqat ilovada to'lov orqali olinadi.</span>
+                    ) : (
+                      <div className="w-full space-y-2">
+                        {editingUser.plans.map(p => (
+                          <div key={p.planId} className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="px-2 py-1 text-xs rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/40 font-medium">
+                              ⭐ {p.name}{p.endDate ? ` · ${formatDate(p.endDate)} gacha` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => openConfirm('revokePlan', { ...editingUser, _plan: p }, e)}
+                              className="px-3 py-1.5 text-xs rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium transition duration-200"
+                            >
+                              ⛔ Bekor qilish
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  ) : subscriptionStatus(editingUser) === 'none' ? (
+                    <span className="text-gray-400">Faol tarif yo'q. Tarif faqat ilovada to'lov orqali olinadi.</span>
                   ) : (
                     <>
                       <SubscriptionBadge user={editingUser} />
@@ -657,7 +720,7 @@ const UsersTable = () => {
                         onClick={(e) => openConfirm('revokeSubscription', editingUser, e)}
                         className="px-3 py-1.5 text-xs rounded-lg bg-red-600 hover:bg-red-700 text-white font-medium transition duration-200"
                       >
-                        ⛔ Umumiy obunani bekor qilish
+                        ⛔ Tariflarni bekor qilish
                       </button>
                     </>
                   )}
@@ -708,6 +771,11 @@ const UsersTable = () => {
                                 <span className="text-white font-medium text-base">
                                     {s.title}
                                 </span>
+                                {s.subscriptionBased ? (
+                                    <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/40 whitespace-nowrap">⭐ Tarifda</span>
+                                ) : (s.monthlyPrice != null || s.quarterlyPrice != null) ? (
+                                    <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/20 text-blue-300 border border-blue-500/40 whitespace-nowrap">💰 Alohida</span>
+                                ) : null}
                             </div>
                         </div>
 
@@ -798,7 +866,7 @@ const UsersTable = () => {
                                     )}
                                     {getPayType(s.id) === 'paid' && (
                                       <p className="text-[11px] text-gray-500">
-                                        Summa tanlangan muddatga qarab {s.subscriptionBased ? 'obuna tarifi' : 'serial'} narxidan avtomatik yoziladi, kerak bo'lsa o'zgartiring. Statistikaga "qo'lda to'lov" bo'lib tushadi.
+                                        Summa tanlangan muddatga qarab {hasOwnPrice(s) ? 'serial' : 'tarif'} narxidan avtomatik yoziladi, kerak bo'lsa o'zgartiring. Statistikaga "qo'lda to'lov" bo'lib tushadi.
                                       </p>
                                     )}
                                   </div>

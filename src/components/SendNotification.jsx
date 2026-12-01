@@ -263,7 +263,7 @@ const SendNotification = () => {
                           <span className="flex-1 text-gray-200">{s.title}</span>
                           {s.subscriptionBased && (
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-600/30 text-amber-300">
-                              Umumiy obuna
+                              Tarifda
                             </span>
                           )}
                         </label>
