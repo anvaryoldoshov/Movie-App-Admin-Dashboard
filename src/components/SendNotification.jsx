@@ -42,6 +42,7 @@ const SendNotification = () => {
   const [audienceCount, setAudienceCount] = useState(null);
   const [counting, setCounting] = useState(false);
   const [linkSeriesId, setLinkSeriesId] = useState('');
+  const [link, setLink] = useState('');
 
   useEffect(() => {
     fetchRecentSounds();
@@ -100,11 +101,13 @@ const SendNotification = () => {
     setPreviewUrl(null);
     setExtraFields([]);
     setLinkSeriesId('');
+    setLink('');
   };
 
   const buildData = () => {
     const data = extraFieldsToObject(extraFields);
     if (linkSeriesId) data.seriesId = String(linkSeriesId);
+    if (link.trim()) data.link = link.trim();
     return data;
   };
 
@@ -336,6 +339,36 @@ const SendNotification = () => {
               <p className="text-[11px] text-gray-500 mt-2">
                 Foydalanuvchi bildirishnomani bossa, ilovada shu serial sahifasi ochiladi.
               </p>
+            </div>
+
+            {/* Bosilganda ochiladigan havola */}
+            <div>
+              <label className="block text-sm font-medium mb-2 text-gray-300">
+                Havola (ixtiyoriy)
+              </label>
+              <input
+                type="text"
+                inputMode="url"
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+                placeholder="https://tarixiykinolar.uz/s/45 yoki https://t.me/kanal"
+                className="block w-full p-3 bg-[#0f111a] border border-gray-600 rounded-lg text-white focus:ring-blue-500 focus:border-blue-500 shadow-inner"
+              />
+              <p className="text-[11px] text-gray-500 mt-2">
+                Havola berilsa, bildirishnoma bosilganda u ochiladi (serialdan ustun).{' '}
+                <span className="text-gray-400">tarixiykinolar.uz/s/ID</span> — serial,{' '}
+                <span className="text-gray-400">tarixiykinolar.uz/p/ID</span> — tarif ilova ichida ochiladi;
+                boshqa havolalar (Telegram, sayt) brauzerda ochiladi.
+              </p>
+              {linkSeriesId && !link.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setLink(`https://tarixiykinolar.uz/s/${linkSeriesId}`)}
+                  className="mt-2 text-xs text-blue-400 hover:text-blue-300"
+                >
+                  Tanlangan serial havolasini qo'yish
+                </button>
+              )}
             </div>
 
             {/* Sarlavha */}
