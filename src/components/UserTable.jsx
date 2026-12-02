@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import {
-  getAllUsers,
+  getUsersPage,
   getAllSeries,
   getAllUsersWithAccess,
   updateUser,
@@ -10,7 +10,7 @@ import {
 } from "../services/api";
 import ConfirmDialog from "./ConfirmDialog";
 
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 50;
 
 const UsersTable = () => {
   const [users, setUsers] = useState([]);
@@ -29,19 +29,11 @@ const UsersTable = () => {
   const [paymentInfo, setPaymentInfo] = useState({});
   const [allPlans, setAllPlans] = useState([]);
   const [saving, setSaving] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [totalElements, setTotalElements] = useState(0);
+  const [loadingUsers, setLoadingUsers] = useState(false);
   const seriesById = useMemo(() => new Map(seriesList.map((s) => [s.id, s])), [seriesList]);
-
-  const matchesUser = (user, rawTerm) => {
-    const term = rawTerm.trim().toLowerCase();
-    if (!term) return true;
-    return String(user.id) === term ||
-      String(user.userId ?? '').toLowerCase() === term ||
-      String(user.telegramChatId ?? '') === term ||
-      (user.telegramUsername || '').toLowerCase().includes(term.replace(/^@/, '')) ||
-      (user.username || '').toLowerCase().includes(term) ||
-      (user.email || '').toLowerCase().includes(term);
-  };
 
   const isTelegramEmail = (email) => (email || '').endsWith('@telegram.tarixiykinolar.uz');
 
@@ -68,14 +60,11 @@ const UsersTable = () => {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [usersData, seriesData, accessDataRaw, plans] = await Promise.all([
-          getAllUsers(),
+        const [seriesData, accessDataRaw, plans] = await Promise.all([
           getAllSeries(),
           getAllUsersWithAccess(),
           getSubscriptionPlans().catch(() => []),
         ]);
-        setUsers(usersData);
-        setFilteredUsers(usersData);
         setSeriesList(seriesData);
 
         const accessMap = {};
@@ -91,11 +80,32 @@ const UsersTable = () => {
     fetchData();
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLoadingUsers(true);
+      try {
+        const data = await getUsersPage({ page, size: PAGE_SIZE, search: searchTerm.trim() });
+        if (cancelled) return;
+        setUsers(data.content);
+        setFilteredUsers(data.content);
+        setTotalPages(data.totalPages);
+        setTotalElements(data.totalElements);
+      } catch (e) {
+        if (!cancelled) setError("Foydalanuvchilarni olishda xatolik: " + e);
+      } finally {
+        if (!cancelled) setLoadingUsers(false);
+      }
+    }, searchTerm ? 400 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [page, searchTerm]);
+
   const handleSearch = (e) => {
-    const term = e.target.value;
-    setSearchTerm(term);
-    setVisibleCount(PAGE_SIZE);
-    setFilteredUsers(users.filter((user) => matchesUser(user, term)));
+    setSearchTerm(e.target.value);
+    setPage(0);
   };
 
   const handleEditClick = (user) => {
@@ -282,7 +292,7 @@ const UsersTable = () => {
       });
       const updatedUsers = users.map(u => u.id === updatedUser.id ? { ...u, ...updatedUser } : u);
       setUsers(updatedUsers);
-      setFilteredUsers(updatedUsers.filter(u => matchesUser(u, searchTerm)));
+      setFilteredUsers(updatedUsers);
 
       const seriesAccessMap = {};
       const manualPayments = {};
@@ -546,7 +556,7 @@ const UsersTable = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-700">
-              {filteredUsers.slice(0, visibleCount).map(user => (
+              {filteredUsers.map(user => (
                 <tr
                   key={user.id}
                   className="hover:bg-[#2a2c3e] transition duration-200 cursor-pointer"
@@ -652,16 +662,28 @@ const UsersTable = () => {
           </table>
         </div>
 
-        {filteredUsers.length > visibleCount && (
-          <div className="flex justify-center mt-4">
+        <div className="flex items-center justify-between mt-4 text-sm text-gray-300">
+          <span>
+            {loadingUsers ? "Yuklanmoqda..." : `Jami: ${totalElements}`}
+          </span>
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm"
+              onClick={() => setPage((p) => Math.max(p - 1, 0))}
+              disabled={page === 0 || loadingUsers}
+              className="px-3 py-1.5 bg-[#2a2c3e] rounded-lg disabled:opacity-40"
             >
-              Yana ko'rsatish ({visibleCount} / {filteredUsers.length})
+              ‹ Oldingi
+            </button>
+            <span>{totalPages === 0 ? 0 : page + 1} / {totalPages}</span>
+            <button
+              onClick={() => setPage((p) => p + 1)}
+              disabled={page + 1 >= totalPages || loadingUsers}
+              className="px-3 py-1.5 bg-[#2a2c3e] rounded-lg disabled:opacity-40"
+            >
+              Keyingi ›
             </button>
           </div>
-        )}
+        </div>
 
         {/* Modal */}
         {editingUser && (

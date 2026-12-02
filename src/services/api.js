@@ -266,6 +266,18 @@ export const getAllUsers = async () => {
   }
 };
 
+export const getUsersPage = async ({ page = 0, size = 50, search = "" } = {}) => {
+  try {
+    const params = { page, size };
+    if (search) params.search = search;
+    const response = await api.get("/users/page", { params });
+    return response.data;
+  } catch (error) {
+    console.error('Get users page error:', error.response?.data || error.message);
+    throw error.response?.data?.message || 'Failed to fetch users';
+  }
+};
+
 export const getAllSeries = async () => {
   try {
     const response = await api.get("/series/all");
