@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   getAllUsers,
   getAllSeries,
@@ -9,6 +9,8 @@ import {
   getSubscriptionPlans
 } from "../services/api";
 import ConfirmDialog from "./ConfirmDialog";
+
+const PAGE_SIZE = 100;
 
 const UsersTable = () => {
   const [users, setUsers] = useState([]);
@@ -27,6 +29,8 @@ const UsersTable = () => {
   const [paymentInfo, setPaymentInfo] = useState({});
   const [allPlans, setAllPlans] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const seriesById = useMemo(() => new Map(seriesList.map((s) => [s.id, s])), [seriesList]);
 
   const matchesUser = (user, rawTerm) => {
     const term = rawTerm.trim().toLowerCase();
@@ -64,27 +68,22 @@ const UsersTable = () => {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const usersData = await getAllUsers();
+        const [usersData, seriesData, accessDataRaw, plans] = await Promise.all([
+          getAllUsers(),
+          getAllSeries(),
+          getAllUsersWithAccess(),
+          getSubscriptionPlans().catch(() => []),
+        ]);
         setUsers(usersData);
         setFilteredUsers(usersData);
-
-        const seriesData = await getAllSeries();
         setSeriesList(seriesData);
 
-        const accessDataRaw = await getAllUsersWithAccess(); 
-        
         const accessMap = {};
         Object.keys(accessDataRaw).forEach((userId) => {
           accessMap[userId] = new Set(accessDataRaw[userId].map((s) => s.id));
         });
         setUserAccessMap(accessMap);
-
-        try {
-          const plans = await getSubscriptionPlans();
-          setAllPlans(Array.isArray(plans) ? plans : []);
-        } catch (_) {
-          setAllPlans([]);
-        }
+        setAllPlans(Array.isArray(plans) ? plans : []);
       } catch (e) {
         setError("Ma'lumotlarni olishda xatolik: " + e);
       }
@@ -95,6 +94,7 @@ const UsersTable = () => {
   const handleSearch = (e) => {
     const term = e.target.value;
     setSearchTerm(term);
+    setVisibleCount(PAGE_SIZE);
     setFilteredUsers(users.filter((user) => matchesUser(user, term)));
   };
 
@@ -546,7 +546,7 @@ const UsersTable = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-700">
-              {filteredUsers.map(user => (
+              {filteredUsers.slice(0, visibleCount).map(user => (
                 <tr
                   key={user.id}
                   className="hover:bg-[#2a2c3e] transition duration-200 cursor-pointer"
@@ -582,7 +582,7 @@ const UsersTable = () => {
                       <span className="text-[11px] text-gray-400 mr-1">Alohida seriallar:</span>
                       {userAccessMap[user.id] && userAccessMap[user.id].size > 0 ? (
                         Array.from(userAccessMap[user.id]).slice(0, 3).map((sid) => {
-                          const s = seriesList.find((sr) => sr.id === sid);
+                          const s = seriesById.get(sid);
                           return (
                             <span
                               key={sid}
@@ -651,6 +651,17 @@ const UsersTable = () => {
             </tbody>
           </table>
         </div>
+
+        {filteredUsers.length > visibleCount && (
+          <div className="flex justify-center mt-4">
+            <button
+              onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm"
+            >
+              Yana ko'rsatish ({visibleCount} / {filteredUsers.length})
+            </button>
+          </div>
+        )}
 
         {/* Modal */}
         {editingUser && (
