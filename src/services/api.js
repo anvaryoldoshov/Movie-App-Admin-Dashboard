@@ -310,7 +310,7 @@ export const getSeriesDetails = async (id) => {
 
 export const getEpisodesBySeries = async (seriesId) => {
   try {
-    const response = await api.get(`/series/${seriesId}/episodes`);
+    const response = await api.get(`/admin/series/${seriesId}/episodes`);
     return response.data;
   } catch (error) {
     console.error('Get episodes by series error:', error.response?.data || error.message);
