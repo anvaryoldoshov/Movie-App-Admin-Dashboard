@@ -9,6 +9,7 @@ import {
   getSubscriptionPlans
 } from "../services/api";
 import ConfirmDialog from "./ConfirmDialog";
+import UserWalletModal, { formatSom } from "./UserWalletModal";
 
 const PAGE_SIZE = 50;
 
@@ -33,6 +34,7 @@ const UsersTable = () => {
   const [totalPages, setTotalPages] = useState(0);
   const [totalElements, setTotalElements] = useState(0);
   const [loadingUsers, setLoadingUsers] = useState(false);
+  const [walletUser, setWalletUser] = useState(null);
   const seriesById = useMemo(() => new Map(seriesList.map((s) => [s.id, s])), [seriesList]);
 
   const isTelegramEmail = (email) => (email || '').endsWith('@telegram.tarixiykinolar.uz');
@@ -587,6 +589,11 @@ const UsersTable = () => {
                   </td>
                   <td className="p-3 text-sm flex flex-col gap-2">
                     <SubscriptionBadge user={user} />
+                    {user.walletBalance > 0 && (
+                      <span className="self-start px-2 py-1 text-xs rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-medium">
+                        💰 Balans: {formatSom(user.walletBalance)}
+                      </span>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="text-[11px] text-gray-400 mr-1">Alohida seriallar:</span>
@@ -619,6 +626,13 @@ const UsersTable = () => {
                         className="px-2 py-1 text-xs rounded bg-blue-600 hover:bg-blue-700 text-white transition duration-200 shadow-sm"
                       >
                         ✏️ Tahrirlash va seriallar
+                      </button>
+
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setWalletUser(user); }}
+                        className="px-2 py-1 text-xs rounded bg-amber-600 hover:bg-amber-700 text-white transition duration-200 shadow-sm"
+                      >
+                        💰 Balans
                       </button>
 
                       <button
@@ -684,6 +698,14 @@ const UsersTable = () => {
             </button>
           </div>
         </div>
+
+        {walletUser && (
+          <UserWalletModal
+            user={walletUser}
+            onClose={() => setWalletUser(null)}
+            onBalanceChange={(b) => replaceUser({ id: walletUser.id, walletBalance: b })}
+          />
+        )}
 
         {/* Modal */}
         {editingUser && (

@@ -868,3 +868,31 @@ export const getBotPurchases = async (status) => {
     throw promoError(error, "Bot xaridlarini yuklashda xatolik");
   }
 };
+
+// ─── WALLET (BALANS) ──────────────────────────────────────────────────────────
+export const getUserWalletBalance = async (userId) => {
+  try {
+    const response = await api.get(`/admin/users/${userId}/wallet/balance`);
+    return response.data;
+  } catch (error) {
+    throw promoError(error, "Balansni yuklashda xatolik");
+  }
+};
+
+export const getUserWalletTransactions = async (userId, { page = 0, size = 20 } = {}) => {
+  try {
+    const response = await api.get(`/admin/users/${userId}/wallet`, { params: { page, size } });
+    return response.data;
+  } catch (error) {
+    throw promoError(error, "Balans tarixini yuklashda xatolik");
+  }
+};
+
+export const adjustUserWallet = async (userId, amountInSom, note) => {
+  try {
+    const response = await api.post(`/admin/users/${userId}/wallet/adjust`, { amountInSom, note });
+    return response.data;
+  } catch (error) {
+    throw promoError(error, "Balansni o'zgartirishda xatolik");
+  }
+};
